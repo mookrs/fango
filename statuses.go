@@ -38,8 +38,10 @@ func (s *StatusesService) UserTimeline(id string, params *TimelineParams) ([]Sta
 func (s *StatusesService) Show(id string) (*Status, error) {
 	v := url.Values{"id": {id}}
 	var result Status
-	err := s.client.do(http.MethodGet, "/statuses/show.json", v, &result)
-	return &result, err
+	if err := s.client.do(http.MethodGet, "/statuses/show.json", v, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // Update posts a new status. Pass nil for params to use API defaults.
@@ -55,16 +57,20 @@ func (s *StatusesService) Update(status string, params *UpdateParams) (*Status, 
 		}
 	}
 	var result Status
-	err := s.client.do(http.MethodPost, "/statuses/update.json", v, &result)
-	return &result, err
+	if err := s.client.do(http.MethodPost, "/statuses/update.json", v, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // Destroy deletes the status with the given ID. Returns the deleted status.
 func (s *StatusesService) Destroy(id string) (*Status, error) {
 	v := url.Values{"id": {id}}
 	var result Status
-	err := s.client.do(http.MethodPost, "/statuses/destroy.json", v, &result)
-	return &result, err
+	if err := s.client.do(http.MethodPost, "/statuses/destroy.json", v, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 // timelineValues converts TimelineParams into url.Values.
