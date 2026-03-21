@@ -1,0 +1,26 @@
+[
+  {
+    "id": "abc123",
+    "text": "Hello Fanfou",
+    "created_at": "Sat Mar 21 10:00:00 +0000 2026",
+    "source": "web",
+    "user": {
+      "id": "user1",
+      "name": "Test User",
+      "screen_name": "testuser",
+      "description": "A test user"
+    }
+  },
+  {
+    "id": "def456",
+    "text": "Second status",
+    "created_at": "Sat Mar 21 09:00:00 +0000 2026",
+    "source": "web",
+    "user": {
+      "id": "user2",
+      "name": "Another User",
+      "screen_name": "anotheruser",
+      "description": ""
+    }
+  }
+]

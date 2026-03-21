@@ -1,0 +1,14 @@
+[
+  {
+    "id": "user1",
+    "name": "Test User",
+    "screen_name": "testuser",
+    "description": "A test user"
+  },
+  {
+    "id": "user2",
+    "name": "Another User",
+    "screen_name": "anotheruser",
+    "description": ""
+  }
+]

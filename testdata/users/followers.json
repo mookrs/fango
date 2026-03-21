@@ -1,0 +1,14 @@
+[
+  {
+    "id": "user3",
+    "name": "Follower One",
+    "screen_name": "followerone",
+    "description": "First follower"
+  },
+  {
+    "id": "user4",
+    "name": "Follower Two",
+    "screen_name": "followertwo",
+    "description": "Second follower"
+  }
+]

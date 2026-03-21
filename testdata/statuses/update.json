@@ -1,0 +1,12 @@
+{
+  "id": "xyz789",
+  "text": "New post",
+  "created_at": "Sat Mar 21 11:00:00 +0000 2026",
+  "source": "fango",
+  "user": {
+    "id": "user1",
+    "name": "Test User",
+    "screen_name": "testuser",
+    "description": "A test user"
+  }
+}

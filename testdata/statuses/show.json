@@ -1,0 +1,12 @@
+{
+  "id": "abc123",
+  "text": "Hello Fanfou",
+  "created_at": "Sat Mar 21 10:00:00 +0000 2026",
+  "source": "web",
+  "user": {
+    "id": "user1",
+    "name": "Test User",
+    "screen_name": "testuser",
+    "description": "A test user"
+  }
+}
