@@ -1,6 +1,7 @@
 package fanfou
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,24 +154,51 @@ func TestSignatureHostOverride(t *testing.T) {
 	assert.Contains(t, header, `oauth_signature="`+percentEncode(want)+`"`)
 }
 
+func TestOAuthSignParameterSorting(t *testing.T) {
+	tr := &oauthTransport{consumerSecret: "cs", tokenSecret: "as"}
+	got := tr.sign(http.MethodGet, "https://api.fanfou.com/test.json", []pair{
+		{"a1", "2"},
+		{"a", "1"},
+		{"a", "0"},
+	})
+	// RFC 5849 §3.4.1.3.2 sorts by (encoded key, encoded value): a=0 & a=1 & a1=2.
+	paramStr := "a=0&a=1&a1=2"
+	base := "GET&" + percentEncode("https://api.fanfou.com/test.json") + "&" + percentEncode(paramStr)
+	mac := hmac.New(sha1.New, []byte("cs&as"))
+	mac.Write([]byte(base))
+	want := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	assert.Equal(t, want, got)
+}
+
+func TestSignatureBaseURLUsesEscapedPath(t *testing.T) {
+	reqURL, err := url.Parse("https://proxy.example.com/favorites/hello%20world.json?page=1")
+	require.NoError(t, err)
+	assert.Equal(t, "https://proxy.example.com/favorites/hello%20world.json", signatureBaseURL(reqURL, nil))
+
+	override, err := url.Parse("https://api.fanfou.com")
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.fanfou.com/favorites/hello%20world.json", signatureBaseURL(reqURL, override))
+}
+
 func signForTest(t *testing.T, method, rawURL, consumerSecret, tokenSecret string, params map[string]string) string {
 	t.Helper()
-	encoded := make([]string, 0, len(params))
+	pairs := make([]pair, 0, len(params))
 	for k, v := range params {
-		encoded = append(encoded, percentEncode(k)+"="+percentEncode(v))
+		pairs = append(pairs, pair{percentEncode(k), percentEncode(v)})
 	}
-	sortStrings(encoded)
+	slices.SortFunc(pairs, func(a, b pair) int {
+		if c := cmp.Compare(a.key, b.key); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.value, b.value)
+	})
+	encoded := make([]string, len(pairs))
+	for i, p := range pairs {
+		encoded[i] = p.key + "=" + p.value
+	}
 	base := strings.ToUpper(method) + "&" + percentEncode(rawURL) + "&" + percentEncode(strings.Join(encoded, "&"))
 	key := percentEncode(consumerSecret) + "&" + percentEncode(tokenSecret)
 	mac := hmac.New(sha1.New, []byte(key))
 	mac.Write([]byte(base))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j] < s[j-1]; j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }

@@ -1,6 +1,7 @@
 package fanfou
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,12 +132,21 @@ func valuePairs(v url.Values) []pair {
 }
 
 func (t *oauthTransport) sign(method, rawURL string, params []pair) string {
-	encoded := make([]string, len(params))
+	encoded := make([]pair, len(params))
 	for i, p := range params {
-		encoded[i] = percentEncode(p.key) + "=" + percentEncode(p.value)
+		encoded[i] = pair{percentEncode(p.key), percentEncode(p.value)}
 	}
-	sort.Strings(encoded)
-	paramStr := strings.Join(encoded, "&")
+	slices.SortFunc(encoded, func(a, b pair) int {
+		if c := cmp.Compare(a.key, b.key); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.value, b.value)
+	})
+	joined := make([]string, len(encoded))
+	for i, p := range encoded {
+		joined[i] = p.key + "=" + p.value
+	}
+	paramStr := strings.Join(joined, "&")
 	base := strings.ToUpper(method) + "&" + percentEncode(rawURL) + "&" + percentEncode(paramStr)
 	key := percentEncode(t.consumerSecret) + "&" + percentEncode(t.tokenSecret)
 	mac := hmac.New(sha1.New, []byte(key))
@@ -148,7 +159,7 @@ func signatureBaseURL(request, override *url.URL) string {
 	if override != nil {
 		scheme, host = override.Scheme, override.Host
 	}
-	return scheme + "://" + host + request.Path
+	return scheme + "://" + host + request.EscapedPath()
 }
 
 func percentEncode(s string) string {
