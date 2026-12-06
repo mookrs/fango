@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -14,57 +15,97 @@ import (
 	"time"
 )
 
-// oauthTransport implements http.RoundTripper and signs every request
-// with OAuth 1.0a (HMAC-SHA1) before forwarding to the base transport.
+// oauthTransport signs requests with OAuth 1.0a HMAC-SHA1.
+// Form-urlencoded bodies are part of the signature.
+// Any other body, including multipart, is not.
 type oauthTransport struct {
 	consumerKey    string
 	consumerSecret string
-	accessToken    string
-	accessSecret   string
+	tokenKey       string
+	tokenSecret    string
+	signatureBase  *url.URL
 	base           http.RoundTripper
+	nonce          func() (string, error)
+	now            func() time.Time
 }
 
 func (t *oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
-
-	authHeader, err := t.buildAuthHeader(r)
+	form, err := signedForm(r)
 	if err != nil {
-		return nil, fmt.Errorf("oauth: build auth header: %w", err)
+		return nil, fmt.Errorf("oauth: read body: %w", err)
 	}
-	r.Header.Set("Authorization", authHeader)
-
-	return t.base.RoundTrip(r)
+	header, err := t.authorization(r, form)
+	if err != nil {
+		return nil, fmt.Errorf("oauth: %w", err)
+	}
+	r.Header.Set("Authorization", header)
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(r)
 }
 
-func (t *oauthTransport) buildAuthHeader(req *http.Request) (string, error) {
-	nonce, err := generateNonce()
+func signedForm(req *http.Request) (url.Values, error) {
+	if req.Body == nil || req.Method == http.MethodGet {
+		return nil, nil
+	}
+	mediaType := req.Header.Get("Content-Type")
+	if i := strings.Index(mediaType, ";"); i >= 0 {
+		mediaType = mediaType[:i]
+	}
+	if strings.TrimSpace(mediaType) != "application/x-www-form-urlencoded" {
+		return nil, nil
+	}
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	_ = req.Body.Close()
+	req.Body = io.NopCloser(strings.NewReader(string(body)))
+	req.ContentLength = int64(len(body))
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(string(body))), nil
+	}
+	return url.ParseQuery(string(body))
+}
+
+func (t *oauthTransport) authorization(req *http.Request, form url.Values) (string, error) {
+	nonceFn := t.nonce
+	if nonceFn == nil {
+		nonceFn = generateNonce
+	}
+	now := t.now
+	if now == nil {
+		now = time.Now
+	}
+	nonce, err := nonceFn()
 	if err != nil {
 		return "", err
 	}
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 
 	oauthParams := map[string]string{
 		"oauth_consumer_key":     t.consumerKey,
 		"oauth_nonce":            nonce,
 		"oauth_signature_method": "HMAC-SHA1",
-		"oauth_timestamp":        timestamp,
-		"oauth_token":            t.accessToken,
+		"oauth_timestamp":        strconv.FormatInt(now().Unix(), 10),
 		"oauth_version":          "1.0",
 	}
+	if t.tokenKey != "" {
+		oauthParams["oauth_token"] = t.tokenKey
+	}
 
-	// Collect all parameters for signature (OAuth params + query params).
-	allParams := make(map[string]string, len(oauthParams))
+	pairs := make([]pair, 0, len(oauthParams)+len(req.URL.Query())+len(form))
 	for k, v := range oauthParams {
-		allParams[k] = v
+		pairs = append(pairs, pair{k, v})
 	}
-	for k, vals := range req.URL.Query() {
-		allParams[k] = vals[0]
-	}
+	pairs = append(pairs, valuePairs(req.URL.Query())...)
+	pairs = append(pairs, valuePairs(form)...)
 
-	signature := t.sign(req.Method, rawBaseURL(req.URL), allParams)
+	signature := t.sign(req.Method, signatureBaseURL(req.URL, t.signatureBase), pairs)
 	oauthParams["oauth_signature"] = signature
 
-	// Build the Authorization header value (OAuth params only, not request params).
 	parts := make([]string, 0, len(oauthParams))
 	for k, v := range oauthParams {
 		parts = append(parts, percentEncode(k)+`="`+percentEncode(v)+`"`)
@@ -73,37 +114,47 @@ func (t *oauthTransport) buildAuthHeader(req *http.Request) (string, error) {
 	return "OAuth " + strings.Join(parts, ", "), nil
 }
 
-func (t *oauthTransport) sign(method, rawURL string, params map[string]string) string {
-	pairs := make([]string, 0, len(params))
-	for k, v := range params {
-		pairs = append(pairs, percentEncode(k)+"="+percentEncode(v))
+type pair struct{ key, value string }
+
+func valuePairs(v url.Values) []pair {
+	if len(v) == 0 {
+		return nil
 	}
-	sort.Strings(pairs)
-	paramStr := strings.Join(pairs, "&")
+	out := make([]pair, 0, len(v))
+	for k, vals := range v {
+		for _, val := range vals {
+			out = append(out, pair{k, val})
+		}
+	}
+	return out
+}
 
-	baseStr := strings.ToUpper(method) + "&" +
-		percentEncode(rawURL) + "&" +
-		percentEncode(paramStr)
-
-	signingKey := percentEncode(t.consumerSecret) + "&" + percentEncode(t.accessSecret)
-	mac := hmac.New(sha1.New, []byte(signingKey))
-	mac.Write([]byte(baseStr))
+func (t *oauthTransport) sign(method, rawURL string, params []pair) string {
+	encoded := make([]string, len(params))
+	for i, p := range params {
+		encoded[i] = percentEncode(p.key) + "=" + percentEncode(p.value)
+	}
+	sort.Strings(encoded)
+	paramStr := strings.Join(encoded, "&")
+	base := strings.ToUpper(method) + "&" + percentEncode(rawURL) + "&" + percentEncode(paramStr)
+	key := percentEncode(t.consumerSecret) + "&" + percentEncode(t.tokenSecret)
+	mac := hmac.New(sha1.New, []byte(key))
+	mac.Write([]byte(base))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// rawBaseURL returns the URL without query string or fragment,
-// as required for the OAuth signature base string.
-func rawBaseURL(u *url.URL) string {
-	return fmt.Sprintf("%s://%s%s", u.Scheme, u.Host, u.Path)
+func signatureBaseURL(request, override *url.URL) string {
+	scheme, host := request.Scheme, request.Host
+	if override != nil {
+		scheme, host = override.Scheme, override.Host
+	}
+	return scheme + "://" + host + request.Path
 }
 
-// percentEncode applies RFC 3986 percent-encoding.
-// Spaces become %20 (not +), as required by OAuth 1.0a.
 func percentEncode(s string) string {
 	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
-// generateNonce returns a random 16-byte hex string.
 func generateNonce() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {

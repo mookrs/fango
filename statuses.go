@@ -1,96 +1,103 @@
 package fanfou
 
 import (
-	"fmt"
+	"context"
 	"net/http"
-	"net/url"
-	"strconv"
 )
 
-// StatusesService provides access to the statuses-related Fanfou API methods.
+// StatusesService reads and writes statuses.
 type StatusesService struct{ client *Client }
 
-// HomeTimeline returns the 20 most recent statuses in the authenticated
-// user's home timeline. Pass nil for params to use API defaults.
-func (s *StatusesService) HomeTimeline(params *TimelineParams) ([]Status, error) {
-	var result []Status
-	err := s.client.do(http.MethodGet, "/statuses/home_timeline.json", timelineValues(params), &result)
-	return result, err
+// HomeTimeline returns statuses from the user and the users they follow.
+// An empty ID in params means the logged-in user.
+func (s *StatusesService) HomeTimeline(ctx context.Context, params TimelineParams) ([]Status, error) {
+	var out []Status
+	err := s.client.call(ctx, "Statuses.HomeTimeline", http.MethodGet, "/statuses/home_timeline", params.values(), &out)
+	return out, err
 }
 
-// PublicTimeline returns the 20 most recent public statuses.
-func (s *StatusesService) PublicTimeline(params *TimelineParams) ([]Status, error) {
-	var result []Status
-	err := s.client.do(http.MethodGet, "/statuses/public_timeline.json", timelineValues(params), &result)
-	return result, err
+// PublicTimeline returns recent public statuses.
+func (s *StatusesService) PublicTimeline(ctx context.Context, params PublicTimelineParams) ([]Status, error) {
+	var out []Status
+	err := s.client.call(ctx, "Statuses.PublicTimeline", http.MethodGet, "/statuses/public_timeline", params.values(), &out)
+	return out, err
 }
 
-// UserTimeline returns statuses for the specified user (ID or screen name).
-func (s *StatusesService) UserTimeline(id string, params *TimelineParams) ([]Status, error) {
-	v := timelineValues(params)
+// UserTimeline returns statuses written by the user in params.ID.
+// An empty ID means the logged-in user.
+func (s *StatusesService) UserTimeline(ctx context.Context, params TimelineParams) ([]Status, error) {
+	var out []Status
+	err := s.client.call(ctx, "Statuses.UserTimeline", http.MethodGet, "/statuses/user_timeline", params.values(), &out)
+	return out, err
+}
+
+// Replies returns statuses that reply to the logged-in user.
+func (s *StatusesService) Replies(ctx context.Context, params TimelineParams) ([]Status, error) {
+	var out []Status
+	err := s.client.call(ctx, "Statuses.Replies", http.MethodGet, "/statuses/replies", params.values(), &out)
+	return out, err
+}
+
+// Mentions returns statuses that mention the logged-in user.
+func (s *StatusesService) Mentions(ctx context.Context, params TimelineParams) ([]Status, error) {
+	var out []Status
+	err := s.client.call(ctx, "Statuses.Mentions", http.MethodGet, "/statuses/mentions", params.values(), &out)
+	return out, err
+}
+
+// ContextTimeline returns the conversation around the status id.
+func (s *StatusesService) ContextTimeline(ctx context.Context, id string, params ShowParams) ([]Status, error) {
+	if err := required("id", id); err != nil {
+		return nil, wrap("Statuses.ContextTimeline", err)
+	}
+	v := params.values()
 	v.Set("id", id)
-	var result []Status
-	err := s.client.do(http.MethodGet, "/statuses/user_timeline.json", v, &result)
-	return result, err
+	var out []Status
+	err := s.client.call(ctx, "Statuses.ContextTimeline", http.MethodGet, "/statuses/context_timeline", v, &out)
+	return out, err
 }
 
-// Show returns a single status by its ID.
-func (s *StatusesService) Show(id string) (*Status, error) {
-	v := url.Values{"id": {id}}
-	var result Status
-	if err := s.client.do(http.MethodGet, "/statuses/show.json", v, &result); err != nil {
+// Show returns one status.
+func (s *StatusesService) Show(ctx context.Context, id string, params ShowParams) (*Status, error) {
+	if err := required("id", id); err != nil {
+		return nil, wrap("Statuses.Show", err)
+	}
+	v := params.values()
+	v.Set("id", id)
+	var out Status
+	err := s.client.call(ctx, "Statuses.Show", http.MethodGet, "/statuses/show", v, &out)
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+	return &out, nil
 }
 
-// Update posts a new status. Pass nil for params to use API defaults.
-// If params.Lat is set, params.Long must also be set.
-func (s *StatusesService) Update(status string, params *UpdateParams) (*Status, error) {
-	v := url.Values{"status": {status}}
-	if params != nil {
-		if params.InReplyToID != nil {
-			v.Set("in_reply_to_id", *params.InReplyToID)
-		}
-		if params.Lat != nil && params.Long != nil {
-			v.Set("location", fmt.Sprintf("%f,%f", *params.Lat, *params.Long))
-		}
+// Update posts a status. location is a place name or "latitude,longitude".
+func (s *StatusesService) Update(ctx context.Context, text string, params UpdateParams) (*Status, error) {
+	if err := required("status", text); err != nil {
+		return nil, wrap("Statuses.Update", err)
 	}
-	var result Status
-	if err := s.client.do(http.MethodPost, "/statuses/update.json", v, &result); err != nil {
+	v := params.values()
+	v.Set("status", text)
+	var out Status
+	err := s.client.call(ctx, "Statuses.Update", http.MethodPost, "/statuses/update", v, &out)
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+	return &out, nil
 }
 
-// Destroy deletes the status with the given ID. Returns the deleted status.
-func (s *StatusesService) Destroy(id string) (*Status, error) {
-	v := url.Values{"id": {id}}
-	var result Status
-	if err := s.client.do(http.MethodPost, "/statuses/destroy.json", v, &result); err != nil {
+// Destroy deletes the status and returns it.
+func (s *StatusesService) Destroy(ctx context.Context, id string, params ShowParams) (*Status, error) {
+	if err := required("id", id); err != nil {
+		return nil, wrap("Statuses.Destroy", err)
+	}
+	v := params.values()
+	v.Set("id", id)
+	var out Status
+	err := s.client.call(ctx, "Statuses.Destroy", http.MethodPost, "/statuses/destroy", v, &out)
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
-}
-
-// timelineValues converts TimelineParams into url.Values.
-// Nil params returns empty url.Values.
-func timelineValues(p *TimelineParams) url.Values {
-	v := url.Values{}
-	if p == nil {
-		return v
-	}
-	if p.Count != nil {
-		v.Set("count", strconv.Itoa(*p.Count))
-	}
-	if p.SinceID != nil {
-		v.Set("since_id", *p.SinceID)
-	}
-	if p.MaxID != nil {
-		v.Set("max_id", *p.MaxID)
-	}
-	if p.Page != nil {
-		v.Set("page", strconv.Itoa(*p.Page))
-	}
-	return v
+	return &out, nil
 }

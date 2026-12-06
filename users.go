@@ -1,73 +1,103 @@
 package fanfou
 
 import (
+	"context"
 	"net/http"
-	"net/url"
-	"strconv"
 )
 
-// UsersService provides access to the user-related Fanfou API methods.
+// UsersService reads users, follow lists, and user tags.
 type UsersService struct{ client *Client }
 
-// Show returns the user with the given ID or screen name.
-// Pass an empty string to return the authenticated user.
-func (u *UsersService) Show(id string) (*User, error) {
-	v := url.Values{}
-	if id != "" {
-		v.Set("id", id)
-	}
-	var result User
-	if err := u.client.do(http.MethodGet, "/users/show.json", v, &result); err != nil {
+// Show returns a user. An empty ID means the logged-in user.
+func (s *UsersService) Show(ctx context.Context, params UserParams) (*User, error) {
+	var out User
+	err := s.client.call(ctx, "Users.Show", http.MethodGet, "/users/show", params.values(), &out)
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+	return &out, nil
 }
 
-// Search returns users matching the query string.
-func (u *UsersService) Search(query string, params *SearchParams) ([]User, error) {
-	v := url.Values{"q": {query}}
-	if params != nil {
-		if params.Count != nil {
-			v.Set("count", strconv.Itoa(*params.Count))
-		}
-		if params.Page != nil {
-			v.Set("page", strconv.Itoa(*params.Page))
-		}
+// Tagged returns users marked with tag.
+func (s *UsersService) Tagged(ctx context.Context, tag string, params PageParams) ([]User, error) {
+	if err := required("tag", tag); err != nil {
+		return nil, wrap("Users.Tagged", err)
 	}
-	var result []User
-	err := u.client.do(http.MethodGet, "/users/search.json", v, &result)
-	return result, err
+	v := params.values()
+	v.Set("tag", tag)
+	var out []User
+	err := s.client.call(ctx, "Users.Tagged", http.MethodGet, "/users/tagged", v, &out)
+	return out, err
 }
 
-// Followers returns the followers of the specified user (ID or screen name).
-func (u *UsersService) Followers(id string, params *PageParams) ([]User, error) {
-	v := pageValues(params)
+// TagList returns the tags on the user. An empty id means the logged-in user.
+func (s *UsersService) TagList(ctx context.Context, id string) ([]string, error) {
+	v := formValues("id", id)
+	var out []string
+	err := s.client.call(ctx, "Users.TagList", http.MethodGet, "/users/tag_list", v, &out)
+	return out, err
+}
+
+// Followers returns the paged follower list from /statuses/followers.
+func (s *UsersService) Followers(ctx context.Context, params TimelineParams) ([]User, error) {
+	var out []User
+	err := s.client.call(ctx, "Users.Followers", http.MethodGet, "/statuses/followers", params.values(), &out)
+	return out, err
+}
+
+// Followings returns the paged following list from /statuses/friends.
+func (s *UsersService) Followings(ctx context.Context, params TimelineParams) ([]User, error) {
+	var out []User
+	err := s.client.call(ctx, "Users.Followings", http.MethodGet, "/statuses/friends", params.values(), &out)
+	return out, err
+}
+
+// RecentFollowers returns followers who logged in recently, from /users/followers.
+func (s *UsersService) RecentFollowers(ctx context.Context, params TimelineParams) ([]User, error) {
+	var out []User
+	err := s.client.call(ctx, "Users.RecentFollowers", http.MethodGet, "/users/followers", params.values(), &out)
+	return out, err
+}
+
+// RecentFollowings returns followings who logged in recently, from /users/friends.
+func (s *UsersService) RecentFollowings(ctx context.Context, params TimelineParams) ([]User, error) {
+	var out []User
+	err := s.client.call(ctx, "Users.RecentFollowings", http.MethodGet, "/users/friends", params.values(), &out)
+	return out, err
+}
+
+// FollowerIDs returns follower ids from /followers/ids.
+func (s *UsersService) FollowerIDs(ctx context.Context, params IDListParams) ([]string, error) {
+	var out []string
+	err := s.client.call(ctx, "Users.FollowerIDs", http.MethodGet, "/followers/ids", params.values(), &out)
+	return out, err
+}
+
+// FollowingIDs returns following ids from /friends/ids.
+func (s *UsersService) FollowingIDs(ctx context.Context, params IDListParams) ([]string, error) {
+	var out []string
+	err := s.client.call(ctx, "Users.FollowingIDs", http.MethodGet, "/friends/ids", params.values(), &out)
+	return out, err
+}
+
+// Recommendation returns accounts Fanfou suggests following.
+func (s *UsersService) Recommendation(ctx context.Context, params PageParams) ([]User, error) {
+	var out []User
+	err := s.client.call(ctx, "Users.Recommendation", http.MethodGet, "/users/recommendation", params.values(), &out)
+	return out, err
+}
+
+// CancelRecommendation dismisses a suggested account.
+func (s *UsersService) CancelRecommendation(ctx context.Context, id string, params ShowParams) (*User, error) {
+	if err := required("id", id); err != nil {
+		return nil, wrap("Users.CancelRecommendation", err)
+	}
+	v := params.values()
 	v.Set("id", id)
-	var result []User
-	err := u.client.do(http.MethodGet, "/users/followers.json", v, &result)
-	return result, err
-}
-
-// Friends returns the accounts the specified user (ID or screen name) follows.
-func (u *UsersService) Friends(id string, params *PageParams) ([]User, error) {
-	v := pageValues(params)
-	v.Set("id", id)
-	var result []User
-	err := u.client.do(http.MethodGet, "/users/friends.json", v, &result)
-	return result, err
-}
-
-// pageValues converts PageParams into url.Values.
-func pageValues(p *PageParams) url.Values {
-	v := url.Values{}
-	if p == nil {
-		return v
+	var out User
+	err := s.client.call(ctx, "Users.CancelRecommendation", http.MethodPost, "/users/cancel_recommendation", v, &out)
+	if err != nil {
+		return nil, err
 	}
-	if p.Count != nil {
-		v.Set("count", strconv.Itoa(*p.Count))
-	}
-	if p.Page != nil {
-		v.Set("page", strconv.Itoa(*p.Page))
-	}
-	return v
+	return &out, nil
 }

@@ -2,67 +2,81 @@ package fanfou
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 )
 
-// APIError is the base error type for all Fanfou API errors.
+// ErrParams is returned when a call cannot be formed.
+// Length limits and numeric ranges are left to the server.
+var ErrParams = errors.New("fanfou: invalid parameters")
+
+// APIError is a non-2xx Fanfou response.
 type APIError struct {
-	Code    int    // Fanfou API error code (falls back to HTTP status if not in response)
-	Message string // human-readable error message from the API
-	HTTP    int    // HTTP status code
+	HTTP    int
+	Message string
+	Request string
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("fanfou: %s (code %d, http %d)", e.Message, e.Code, e.HTTP)
+	if e.Request != "" {
+		return fmt.Sprintf("fanfou: %s (http %d, %s)", e.Message, e.HTTP, e.Request)
+	}
+	return fmt.Sprintf("fanfou: %s (http %d)", e.Message, e.HTTP)
 }
 
-// AuthError is returned for 401 Unauthorized responses.
+// BadRequestError is an HTTP 400 response.
+type BadRequestError struct{ *APIError }
+
+// AuthError is an HTTP 401 response.
 type AuthError struct{ *APIError }
 
-// RateLimitError is returned for 420 rate-limit responses.
-type RateLimitError struct{ *APIError }
-
-// NotFoundError is returned for 404 Not Found responses.
-type NotFoundError struct{ *APIError }
-
-// ForbiddenError is returned for 403 Forbidden responses.
+// ForbiddenError is an HTTP 403 response.
 type ForbiddenError struct{ *APIError }
 
-// apiErrorBody is the JSON shape of a Fanfou error response body.
+// NotFoundError is an HTTP 404 response.
+type NotFoundError struct{ *APIError }
+
 type apiErrorBody struct {
-	Error string `json:"error"`
-	Code  int    `json:"error_code"`
+	Error   string `json:"error"`
+	Request string `json:"request"`
 }
 
-// parseError reads an HTTP response with a non-2xx status and returns the
-// appropriate typed error. The response body is always closed.
 func parseError(resp *http.Response) error {
 	defer resp.Body.Close()
 
 	var body apiErrorBody
 	_ = json.NewDecoder(resp.Body).Decode(&body)
 
-	code := body.Code
-	if code == 0 {
-		code = resp.StatusCode
-	}
 	message := body.Error
 	if message == "" {
 		message = resp.Status
 	}
-
-	base := &APIError{Code: code, Message: message, HTTP: resp.StatusCode}
+	base := &APIError{HTTP: resp.StatusCode, Message: message, Request: body.Request}
 	switch resp.StatusCode {
+	case http.StatusBadRequest:
+		return &BadRequestError{base}
 	case http.StatusUnauthorized:
 		return &AuthError{base}
 	case http.StatusForbidden:
 		return &ForbiddenError{base}
 	case http.StatusNotFound:
 		return &NotFoundError{base}
-	case 420:
-		return &RateLimitError{base}
 	default:
 		return base
 	}
+}
+
+func wrap(method string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", method, err)
+}
+
+func required(name, value string) error {
+	if value == "" {
+		return fmt.Errorf("%w: %s is empty", ErrParams, name)
+	}
+	return nil
 }
