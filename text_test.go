@@ -59,3 +59,47 @@ func TestSourceAnchor(t *testing.T) {
 	assert.Equal(t, "网页", SourceName("网页"))
 	assert.Empty(t, SourceURL("网页"))
 }
+
+func TestEntitiesMentionImmediatelyBeforeTopic(t *testing.T) {
+	entities := Entities(`@<a href="https://fanfou.com/lito">Lito</a>#<a href="/q/hi" target="_blank">hi</a>#`)
+	require.Len(t, entities, 2)
+	mention, ok := entities[0].(MentionEntity)
+	require.True(t, ok)
+	assert.Equal(t, "@Lito", mention.Text)
+	assert.Equal(t, "Lito", mention.Name)
+	assert.Equal(t, "lito", mention.ID)
+
+	topic, ok := entities[1].(TopicEntity)
+	require.True(t, ok)
+	assert.Equal(t, "#hi#", topic.Text)
+	assert.Equal(t, "hi", topic.Query)
+	assert.Equal(t, "@Lito#hi#", PlainText(entities))
+}
+
+func TestEntitiesPrefixedExternalLinksNotDropped(t *testing.T) {
+	entities := Entities(`@<a href="https://example.com?a=1&amp;b=2">a &amp; b</a>`)
+	require.Len(t, entities, 2)
+	text, ok := entities[0].(TextEntity)
+	require.True(t, ok)
+	assert.Equal(t, "@", text.Text)
+
+	link, ok := entities[1].(LinkEntity)
+	require.True(t, ok)
+	assert.Equal(t, "a & b", link.Text)
+	assert.Equal(t, "https://example.com?a=1&b=2", link.Link)
+	assert.Equal(t, "@a & b", PlainText(entities))
+}
+
+func TestEntitiesNoDoubleUnescapeAndMentionBoldStripped(t *testing.T) {
+	entities := Entities(`&amp;lt;b&amp;gt; @<a href="https://fanfou.com/lito"><b>Lito</b></a>`)
+	require.Len(t, entities, 2)
+	text, ok := entities[0].(TextEntity)
+	require.True(t, ok)
+	assert.Equal(t, "&lt;b&gt; ", text.Text)
+
+	mention, ok := entities[1].(MentionEntity)
+	require.True(t, ok)
+	assert.Equal(t, "@Lito", mention.Text)
+	assert.Equal(t, "Lito", mention.Name)
+	assert.Equal(t, "&lt;b&gt; @Lito", PlainText(entities))
+}

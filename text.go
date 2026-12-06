@@ -62,13 +62,17 @@ type LinkEntity struct {
 func (LinkEntity) isEntity() {}
 
 var (
-	anchorPattern  = regexp.MustCompile(`[#@]?<a href="[^"]*"[^>]*>[\s\S]*?</a>#?`)
-	topicPattern   = regexp.MustCompile(`#<a href="/q/(?P<link>.*?)".?>(?P<tag>[\s\S]*)</a>#`)
-	mentionPattern = regexp.MustCompile(`@<a href="(?:http|https)://[\d\-.a-z]*fanfou.com/(?P<id>[^"]*)"[^>]*>(?P<at>.*?)</a>`)
-	linkPattern    = regexp.MustCompile(`<a href="(?P<link>[^"]*)"[^>]*>(?P<text>.*?)</a>`)
-	boldPattern    = regexp.MustCompile(`(?s)<b>.*?</b>`)
-	boldInner      = regexp.MustCompile(`(?s)<b>(?P<t>.*?)</b>`)
-	sourcePattern  = regexp.MustCompile(`<a href="(?P<link>.*)" target="_blank">(?P<name>.+)</a>`)
+	topicPattern   = regexp.MustCompile(`#<a href="/q/(?P<link>[^"]*)"[^>]*>(?P<topic>[\s\S]*?)</a>#`)
+	mentionPattern = regexp.MustCompile(`@<a href="https?://[\d\-.a-z]*fanfou\.com/(?P<id>[^"]*)"[^>]*>(?P<name>[\s\S]*?)</a>`)
+	linkPattern    = regexp.MustCompile(`<a href="(?P<link>[^"]*)"[^>]*>(?P<text>[\s\S]*?)</a>`)
+	anchorPattern  = regexp.MustCompile(
+		`#<a href="/q/[^"]*"[^>]*>[\s\S]*?</a>#` +
+			`|@<a href="https?://[\d\-.a-z]*fanfou\.com/[^"]*"[^>]*>[\s\S]*?</a>` +
+			`|<a href="[^"]*"[^>]*>[\s\S]*?</a>`,
+	)
+	boldPattern   = regexp.MustCompile(`(?s)<b>.*?</b>`)
+	boldInner     = regexp.MustCompile(`(?s)<b>(?P<t>.*?)</b>`)
+	sourcePattern = regexp.MustCompile(`<a href="(?P<link>.*)" target="_blank">(?P<name>.+)</a>`)
 )
 
 // IsReply reports whether the status records a reply.
@@ -105,38 +109,37 @@ func Kind(status Status) StatusKind {
 // Entities splits HTML status text into text, mentions, topics, and links.
 // Status.Text is left unchanged. Pass text fetched with FormatHTML.
 func Entities(statusText string) []Entity {
-	matches := anchorPattern.FindAllString(statusText, -1)
-	if matches == nil {
+	locs := anchorPattern.FindAllStringIndex(statusText, -1)
+	if len(locs) == 0 {
 		return []Entity{textEntity(statusText)}
 	}
-	out := make([]Entity, 0, len(matches)*2)
-	rest := statusText
-	for _, item := range matches {
-		idx := strings.Index(rest, item)
-		if idx < 0 {
-			continue
+	out := make([]Entity, 0, len(locs)*2+1)
+	pos := 0
+	for _, loc := range locs {
+		if loc[0] > pos {
+			out = append(out, textEntity(statusText[pos:loc[0]]))
 		}
-		if idx > 0 {
-			out = append(out, textEntity(rest[:idx]))
-		}
+		item := statusText[loc[0]:loc[1]]
 		if entity, ok := anchorEntity(item); ok {
 			out = append(out, entity)
+		} else {
+			out = append(out, textEntity(item))
 		}
-		rest = rest[idx+len(item):]
+		pos = loc[1]
 	}
-	if rest != "" {
-		out = append(out, textEntity(rest))
+	if pos < len(statusText) {
+		out = append(out, textEntity(statusText[pos:]))
 	}
 	return out
 }
 
-// PlainText joins entity text and decodes HTML entities.
+// PlainText joins entity text into a single plain string.
 func PlainText(entities []Entity) string {
 	var b strings.Builder
 	for _, entity := range entities {
 		b.WriteString(entityText(entity))
 	}
-	return html.UnescapeString(b.String())
+	return b.String()
 }
 
 // HasBold reports whether text contains a <b> element.
@@ -210,14 +213,15 @@ func anchorEntity(item string) (Entity, bool) {
 	switch {
 	case strings.HasPrefix(item, "#") && topicPattern.MatchString(item):
 		parts := topicPattern.FindStringSubmatch(item)
-		tag := parts[topicPattern.SubexpIndex("tag")]
+		topic := parts[topicPattern.SubexpIndex("topic")]
 		text := ""
-		if tag != "" {
-			text = "#" + tag + "#"
+		if topic != "" {
+			text = "#" + topic + "#"
 		}
-		query, err := url.PathUnescape(html.UnescapeString(parts[topicPattern.SubexpIndex("link")]))
+		rawLink := html.UnescapeString(parts[topicPattern.SubexpIndex("link")])
+		query, err := url.PathUnescape(rawLink)
 		if err != nil {
-			query = parts[topicPattern.SubexpIndex("link")]
+			query = rawLink
 		}
 		entity := TopicEntity{Text: html.UnescapeString(RemoveBoldTag(text)), Query: query}
 		if HasBold(text) {
@@ -226,15 +230,15 @@ func anchorEntity(item string) (Entity, bool) {
 		return entity, true
 	case strings.HasPrefix(item, "@") && mentionPattern.MatchString(item):
 		parts := mentionPattern.FindStringSubmatch(item)
-		name := parts[mentionPattern.SubexpIndex("at")]
+		name := parts[mentionPattern.SubexpIndex("name")]
 		text := ""
 		if name != "" {
 			text = "@" + name
 		}
 		entity := MentionEntity{
 			Text: html.UnescapeString(RemoveBoldTag(text)),
-			Name: html.UnescapeString(name),
-			ID:   parts[mentionPattern.SubexpIndex("id")],
+			Name: html.UnescapeString(RemoveBoldTag(name)),
+			ID:   html.UnescapeString(parts[mentionPattern.SubexpIndex("id")]),
 		}
 		if HasBold(text) {
 			entity.Bold = BoldTexts(text)
@@ -244,8 +248,8 @@ func anchorEntity(item string) (Entity, bool) {
 		parts := linkPattern.FindStringSubmatch(item)
 		text := parts[linkPattern.SubexpIndex("text")]
 		entity := LinkEntity{
-			Text: RemoveBoldTag(text),
-			Link: parts[linkPattern.SubexpIndex("link")],
+			Text: html.UnescapeString(RemoveBoldTag(text)),
+			Link: html.UnescapeString(parts[linkPattern.SubexpIndex("link")]),
 		}
 		if HasBold(text) {
 			entity.Bold = BoldTexts(text)
