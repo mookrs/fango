@@ -2,6 +2,7 @@ package fanfou
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,6 +79,12 @@ func (a *Auth) RequestToken(ctx context.Context) (Credentials, error) {
 // AccessToken exchanges an authorized request token.
 // verifier is the PIN, or the oauth_verifier from a callback. An empty verifier is omitted.
 func (a *Auth) AccessToken(ctx context.Context, request Credentials, verifier string) (Credentials, error) {
+	if err := required("request.Key", request.Key); err != nil {
+		return Credentials{}, wrap("Auth.AccessToken", err)
+	}
+	if err := required("request.Secret", request.Secret); err != nil {
+		return Credentials{}, wrap("Auth.AccessToken", err)
+	}
 	query := url.Values{}
 	if verifier != "" {
 		query.Set("oauth_verifier", verifier)
@@ -160,13 +167,26 @@ func (a *Auth) fetchToken(ctx context.Context, method, path string, token Creden
 	if err != nil {
 		return Credentials{}, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	payload, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return Credentials{}, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Credentials{}, fmt.Errorf("oauth: %s (http %d)", strings.TrimSpace(string(payload)), resp.StatusCode)
+		var body apiErrorBody
+		_ = json.Unmarshal(payload, &body)
+		msg := body.Error
+		if msg == "" {
+			msg = strings.TrimSpace(string(payload))
+		}
+		if msg == "" {
+			msg = resp.Status
+		}
+		reqPath := body.Request
+		if reqPath == "" {
+			reqPath = path
+		}
+		return Credentials{}, apiErrorForStatus(resp.StatusCode, msg, reqPath)
 	}
 	return parseCredentials(string(payload))
 }

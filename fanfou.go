@@ -209,7 +209,7 @@ func (c *Client) decode(req *http.Request, out any) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return parseError(resp)
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	if out == nil {
 		return nil
 	}

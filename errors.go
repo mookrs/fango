@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 )
 
@@ -28,32 +29,38 @@ func (e *APIError) Error() string {
 // BadRequestError is an HTTP 400 response.
 type BadRequestError struct{ *APIError }
 
+func (e *BadRequestError) Unwrap() error { return unwrapAPI(e.APIError) }
+
 // AuthError is an HTTP 401 response.
 type AuthError struct{ *APIError }
+
+func (e *AuthError) Unwrap() error { return unwrapAPI(e.APIError) }
 
 // ForbiddenError is an HTTP 403 response.
 type ForbiddenError struct{ *APIError }
 
+func (e *ForbiddenError) Unwrap() error { return unwrapAPI(e.APIError) }
+
 // NotFoundError is an HTTP 404 response.
 type NotFoundError struct{ *APIError }
+
+func (e *NotFoundError) Unwrap() error { return unwrapAPI(e.APIError) }
+
+func unwrapAPI(e *APIError) error {
+	if e == nil {
+		return nil
+	}
+	return e
+}
 
 type apiErrorBody struct {
 	Error   string `json:"error"`
 	Request string `json:"request"`
 }
 
-func parseError(resp *http.Response) error {
-	defer resp.Body.Close()
-
-	var body apiErrorBody
-	_ = json.NewDecoder(resp.Body).Decode(&body)
-
-	message := body.Error
-	if message == "" {
-		message = resp.Status
-	}
-	base := &APIError{HTTP: resp.StatusCode, Message: message, Request: body.Request}
-	switch resp.StatusCode {
+func apiErrorForStatus(status int, message, request string) error {
+	base := &APIError{HTTP: status, Message: message, Request: request}
+	switch status {
 	case http.StatusBadRequest:
 		return &BadRequestError{base}
 	case http.StatusUnauthorized:
@@ -65,6 +72,27 @@ func parseError(resp *http.Response) error {
 	default:
 		return base
 	}
+}
+
+func parseError(resp *http.Response) error {
+	defer drainAndClose(resp.Body)
+
+	var body apiErrorBody
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+
+	message := body.Error
+	if message == "" {
+		message = resp.Status
+	}
+	return apiErrorForStatus(resp.StatusCode, message, body.Request)
+}
+
+func drainAndClose(body io.ReadCloser) {
+	if body == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, 4096))
+	_ = body.Close()
 }
 
 func wrap(method string, err error) error {

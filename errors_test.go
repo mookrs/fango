@@ -24,3 +24,23 @@ func TestTypedErrorsAs(t *testing.T) {
 	assert.True(t, errors.As(&ForbiddenError{&APIError{HTTP: 403}}, &forbiddenErr))
 	assert.False(t, errors.As(&APIError{HTTP: 500}, &authErr))
 }
+
+func TestTypedErrorsUnwrapToAPIError(t *testing.T) {
+	cases := []struct {
+		err  error
+		http int
+	}{
+		{wrap("M", &BadRequestError{&APIError{HTTP: 400, Message: "bad"}}), 400},
+		{wrap("M", &AuthError{&APIError{HTTP: 401, Message: "auth"}}), 401},
+		{wrap("M", &ForbiddenError{&APIError{HTTP: 403, Message: "no"}}), 403},
+		{wrap("M", &NotFoundError{&APIError{HTTP: 404, Message: "missing"}}), 404},
+	}
+	for _, tc := range cases {
+		var apiErr *APIError
+		assert.True(t, errors.As(tc.err, &apiErr))
+		assert.Equal(t, tc.http, apiErr.HTTP)
+	}
+
+	var nilAPI *APIError
+	assert.False(t, errors.As(&NotFoundError{}, &nilAPI))
+}

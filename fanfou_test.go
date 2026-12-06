@@ -438,3 +438,87 @@ func TestTimeAndBadTime(t *testing.T) {
 func TestErrorIsParams(t *testing.T) {
 	assert.True(t, errors.Is(wrap("Statuses.Show", required("id", "")), ErrParams))
 }
+
+func TestAuthAccessTokenValidation(t *testing.T) {
+	auth := NewAuth(Credentials{Key: "ck", Secret: "cs"})
+	_, err := auth.AccessToken(context.Background(), Credentials{Secret: "rs"}, "1234")
+	require.ErrorIs(t, err, ErrParams)
+
+	_, err = auth.AccessToken(context.Background(), Credentials{Key: "rk"}, "1234")
+	require.ErrorIs(t, err, ErrParams)
+}
+
+func TestAuthErrorsAreTyped(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+		target any
+	}{
+		{"plain 401", http.StatusUnauthorized, "Invalid username or password\n", "Invalid username or password", new(*AuthError)},
+		{"json 400", http.StatusBadRequest, `{"error":"bad verifier","request":"/oauth/access_token"}`, "bad verifier", new(*BadRequestError)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			t.Cleanup(srv.Close)
+
+			auth := NewAuth(Credentials{Key: "ck", Secret: "cs"}, WithOAuthBaseURL(srv.URL))
+			_, err := auth.XAuth(context.Background(), "user", "pass")
+			require.Error(t, err)
+			assert.ErrorAs(t, err, tt.target)
+
+			var apiErr *APIError
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, tt.status, apiErr.HTTP)
+			assert.Equal(t, tt.want, apiErr.Message)
+		})
+	}
+}
+
+type trackingReadCloser struct {
+	r       io.Reader
+	drained bool
+	closed  bool
+}
+
+func (tr *trackingReadCloser) Read(p []byte) (int, error) {
+	n, err := tr.r.Read(p)
+	if err == io.EOF {
+		tr.drained = true
+	}
+	return n, err
+}
+
+func (tr *trackingReadCloser) Close() error {
+	tr.closed = true
+	return nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestDecodeDrainsBodyWhenOutIsNil(t *testing.T) {
+	body := &trackingReadCloser{r: strings.NewReader(`{"ok":true}`)}
+	hc := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Body:       body,
+			Header:     make(http.Header),
+		}, nil
+	})}
+	client := New(
+		Credentials{Key: "ck", Secret: "cs"},
+		Credentials{Key: "at", Secret: "as"},
+		WithHTTPClient(hc),
+	)
+	require.NoError(t, client.Get(context.Background(), "/help/test", nil, nil))
+	assert.True(t, body.drained)
+	assert.True(t, body.closed)
+}
