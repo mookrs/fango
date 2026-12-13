@@ -202,19 +202,19 @@ if err != nil {
 
 ### 反向代理与自定义 HTTP 客户端
 
-通过反代访问 `api.fanfou.com` 时，请求地址变了，但饭否服务端校验 OAuth 签名时仍要求使用原域名。可以用 `WithBaseURL` 指向反代地址，同时用 `WithSignatureBaseURL` 固定签名域名：
+饭否服务端按 `http://` 校验 OAuth 签名，因此本库默认请求走 `https://api.fanfou.com` / `https://fanfou.com`，默认签名基址则使用 `http://api.fanfou.com` / `http://fanfou.com`。通过反代访问时，只需用 `WithBaseURL` 指向反代地址即可保持默认签名；如需自定义签名基址，可用 `WithSignatureBaseURL` 覆盖（传空字符串则跟随请求地址）：
 
 ```go
 client := fanfou.New(
 	consumer,
 	access,
 	fanfou.WithBaseURL("https://proxy.example.com"),
-	fanfou.WithSignatureBaseURL("https://api.fanfou.com"),
+	fanfou.WithSignatureBaseURL("http://api.fanfou.com"),
 	fanfou.WithHTTPClient(&http.Client{Timeout: 15 * time.Second}),
 )
 ```
 
-`NewAuth` 同样支持 `WithOAuthBaseURL` 和 `WithAuthHTTPClient`（用于替换 token 换取和桌面授权页域名；`MobileAuthorizeURL` 始终指向 `https://m.fanfou.com`）。
+`NewAuth` 同样支持 `WithOAuthBaseURL`、`WithOAuthSignatureBaseURL` 和 `WithAuthHTTPClient`（用于替换 token 换取域名、签名基址和桌面授权页域名；`MobileAuthorizeURL` 始终指向 `https://m.fanfou.com`）。
 
 ### 调用未封装的接口
 

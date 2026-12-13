@@ -13,24 +13,34 @@ import (
 // Auth obtains request tokens and access tokens.
 // It does not call the REST API. Build a Client from an access token.
 type Auth struct {
-	consumer  Credentials
-	oauthBase string
-	base      http.RoundTripper
-	timeout   *http.Client
+	consumer      Credentials
+	oauthBase     string
+	signatureBase *url.URL
+	base          http.RoundTripper
+	timeout       *http.Client
 }
 
 // AuthOption configures an Auth.
 type AuthOption func(*authConfig)
 
 type authConfig struct {
-	oauthBase  string
-	httpClient *http.Client
+	oauthBase          string
+	oauthSignatureBase string
+	httpClient         *http.Client
 }
 
 // WithOAuthBaseURL sets the origin used for request tokens, access tokens, and AuthorizeURL.
-// MobileAuthorizeURL stays on m.fanfou.com.
+// MobileAuthorizeURL stays on m.fanfou.com. The OAuth signature base URL defaults to
+// http://fanfou.com unless overridden with WithOAuthSignatureBaseURL.
 func WithOAuthBaseURL(baseURL string) AuthOption {
 	return func(c *authConfig) { c.oauthBase = strings.TrimRight(baseURL, "/") }
+}
+
+// WithOAuthSignatureBaseURL signs token requests as if they were sent to baseURL.
+// The default is http://fanfou.com to match Fanfou's server-side verification
+// even when requests travel over HTTPS. Pass "" to sign with the request URL.
+func WithOAuthSignatureBaseURL(baseURL string) AuthOption {
+	return func(c *authConfig) { c.oauthSignatureBase = strings.TrimRight(baseURL, "/") }
 }
 
 // WithAuthHTTPClient uses hc for token requests. Its transport is wrapped with OAuth signing.
@@ -40,7 +50,10 @@ func WithAuthHTTPClient(hc *http.Client) AuthOption {
 
 // NewAuth returns an Auth for the application's consumer credentials.
 func NewAuth(consumer Credentials, opts ...AuthOption) *Auth {
-	cfg := &authConfig{oauthBase: defaultOAuthBase}
+	cfg := &authConfig{
+		oauthBase:          defaultOAuthBase,
+		oauthSignatureBase: defaultOAuthSignatureBase,
+	}
 	for _, opt := range opts {
 		opt(cfg)
 	}
@@ -54,7 +67,13 @@ func NewAuth(consumer Credentials, opts ...AuthOption) *Auth {
 		}
 		timeout.Transport = nil
 	}
-	return &Auth{consumer: consumer, oauthBase: cfg.oauthBase, base: base, timeout: timeout}
+	return &Auth{
+		consumer:      consumer,
+		oauthBase:     cfg.oauthBase,
+		signatureBase: parseSignatureBase(cfg.oauthSignatureBase),
+		base:          base,
+		timeout:       timeout,
+	}
 }
 
 // Client returns an API client for access.
@@ -135,6 +154,7 @@ func (a *Auth) fetchToken(ctx context.Context, method, path string, token Creden
 		consumerSecret: a.consumer.Secret,
 		tokenKey:       token.Key,
 		tokenSecret:    token.Secret,
+		signatureBase:  a.signatureBase,
 		base:           a.base,
 	}}
 	if a.timeout != nil {

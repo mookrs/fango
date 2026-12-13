@@ -2,6 +2,7 @@ package fanfou
 
 import (
 	"cmp"
+	"context"
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/base64"
@@ -127,7 +128,7 @@ func TestSignatureHostOverride(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	base, err := url.Parse("https://api.fanfou.com")
+	base, err := url.Parse("http://api.fanfou.com")
 	require.NoError(t, err)
 	transport := &oauthTransport{
 		consumerKey: "ck", consumerSecret: "cs", tokenKey: "at", tokenSecret: "as",
@@ -143,7 +144,7 @@ func TestSignatureHostOverride(t *testing.T) {
 	require.NoError(t, err)
 	resp.Body.Close()
 
-	want := signForTest(t, "GET", "https://api.fanfou.com/statuses/show.json", "cs", "as", map[string]string{
+	want := signForTest(t, "GET", "http://api.fanfou.com/statuses/show.json", "cs", "as", map[string]string{
 		"oauth_consumer_key":     "ck",
 		"oauth_nonce":            "nonce",
 		"oauth_signature_method": "HMAC-SHA1",
@@ -152,6 +153,145 @@ func TestSignatureHostOverride(t *testing.T) {
 		"oauth_version":          "1.0",
 	})
 	assert.Contains(t, header, `oauth_signature="`+percentEncode(want)+`"`)
+}
+
+func TestDefaultClientSignatureBaseIsHTTP(t *testing.T) {
+	tests := []struct {
+		name           string
+		opts           []ClientOption
+		wantRequestURL string
+		wantSignURL    string
+	}{
+		{
+			name:           "defaults send HTTPS and sign HTTP",
+			wantRequestURL: "https://api.fanfou.com/statuses/home_timeline.json",
+			wantSignURL:    "http://api.fanfou.com/statuses/home_timeline.json",
+		},
+		{
+			name:           "custom signature base overrides default",
+			opts:           []ClientOption{WithBaseURL("https://proxy.example.com"), WithSignatureBaseURL("https://api.fanfou.com")},
+			wantRequestURL: "https://proxy.example.com/statuses/home_timeline.json",
+			wantSignURL:    "https://api.fanfou.com/statuses/home_timeline.json",
+		},
+		{
+			name:           "empty signature base follows request URL",
+			opts:           []ClientOption{WithBaseURL("https://proxy.example.com"), WithSignatureBaseURL("")},
+			wantRequestURL: "https://proxy.example.com/statuses/home_timeline.json",
+			wantSignURL:    "https://proxy.example.com/statuses/home_timeline.json",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotURL, gotAuth string
+			hc := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				gotURL = req.URL.String()
+				gotAuth = req.Header.Get("Authorization")
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Status:     "200 OK",
+					Body:       io.NopCloser(strings.NewReader(`[]`)),
+					Header:     make(http.Header),
+				}, nil
+			})}
+			opts := append([]ClientOption{WithHTTPClient(hc)}, tt.opts...)
+			client := New(Credentials{Key: "ck", Secret: "cs"}, Credentials{Key: "at", Secret: "as"}, opts...)
+			_, err := client.Statuses.HomeTimeline(context.Background(), TimelineParams{})
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.wantRequestURL, gotURL)
+			oauthFields := parseOAuthHeader(t, gotAuth)
+			wantSig := signForTest(t, http.MethodGet, tt.wantSignURL, "cs", "as", map[string]string{
+				"oauth_consumer_key":     "ck",
+				"oauth_nonce":            oauthFields["oauth_nonce"],
+				"oauth_signature_method": "HMAC-SHA1",
+				"oauth_timestamp":        oauthFields["oauth_timestamp"],
+				"oauth_token":            "at",
+				"oauth_version":          "1.0",
+			})
+			assert.Equal(t, wantSig, oauthFields["oauth_signature"])
+		})
+	}
+}
+
+func TestDefaultAuthSignatureBaseIsHTTP(t *testing.T) {
+	tests := []struct {
+		name           string
+		opts           []AuthOption
+		wantRequestURL string
+		wantSignURL    string
+	}{
+		{
+			name:           "defaults send HTTPS and sign HTTP",
+			wantRequestURL: "https://fanfou.com/oauth/request_token",
+			wantSignURL:    "http://fanfou.com/oauth/request_token",
+		},
+		{
+			name:           "proxy base keeps default HTTP fanfou signature",
+			opts:           []AuthOption{WithOAuthBaseURL("https://proxy.example.com")},
+			wantRequestURL: "https://proxy.example.com/oauth/request_token",
+			wantSignURL:    "http://fanfou.com/oauth/request_token",
+		},
+		{
+			name:           "WithOAuthSignatureBaseURL overrides signature base",
+			opts:           []AuthOption{WithOAuthBaseURL("https://proxy.example.com"), WithOAuthSignatureBaseURL("https://sig.example.com")},
+			wantRequestURL: "https://proxy.example.com/oauth/request_token",
+			wantSignURL:    "https://sig.example.com/oauth/request_token",
+		},
+		{
+			name:           "empty WithOAuthSignatureBaseURL follows request URL",
+			opts:           []AuthOption{WithOAuthBaseURL("https://proxy.example.com"), WithOAuthSignatureBaseURL("")},
+			wantRequestURL: "https://proxy.example.com/oauth/request_token",
+			wantSignURL:    "https://proxy.example.com/oauth/request_token",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotURL, gotAuth string
+			hc := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				gotURL = req.URL.String()
+				gotAuth = req.Header.Get("Authorization")
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Status:     "200 OK",
+					Body:       io.NopCloser(strings.NewReader("oauth_token=tk&oauth_token_secret=ts")),
+					Header:     make(http.Header),
+				}, nil
+			})}
+			opts := append([]AuthOption{WithAuthHTTPClient(hc)}, tt.opts...)
+			auth := NewAuth(Credentials{Key: "ck", Secret: "cs"}, opts...)
+			_, err := auth.RequestToken(context.Background())
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.wantRequestURL, gotURL)
+			oauthFields := parseOAuthHeader(t, gotAuth)
+			wantSig := signForTest(t, http.MethodGet, tt.wantSignURL, "cs", "", map[string]string{
+				"oauth_consumer_key":     "ck",
+				"oauth_nonce":            oauthFields["oauth_nonce"],
+				"oauth_signature_method": "HMAC-SHA1",
+				"oauth_timestamp":        oauthFields["oauth_timestamp"],
+				"oauth_version":          "1.0",
+			})
+			assert.Equal(t, wantSig, oauthFields["oauth_signature"])
+		})
+	}
+}
+
+func parseOAuthHeader(t *testing.T, header string) map[string]string {
+	t.Helper()
+	raw, ok := strings.CutPrefix(header, "OAuth ")
+	require.True(t, ok, "header = %q", header)
+	out := make(map[string]string)
+	for _, part := range strings.Split(raw, ", ") {
+		k, v, found := strings.Cut(part, "=")
+		require.True(t, found, "part = %q", part)
+		v = strings.Trim(v, `"`)
+		unescaped, err := url.QueryUnescape(v)
+		require.NoError(t, err)
+		out[k] = unescaped
+	}
+	return out
 }
 
 func TestOAuthSignParameterSorting(t *testing.T) {

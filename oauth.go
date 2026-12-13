@@ -154,6 +154,17 @@ func (t *oauthTransport) sign(method, rawURL string, params []pair) string {
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func parseSignatureBase(raw string) *url.URL {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil
+	}
+	return u
+}
+
 func signatureBaseURL(request, override *url.URL) string {
 	scheme, host := request.Scheme, request.Host
 	if override != nil {

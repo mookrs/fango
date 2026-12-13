@@ -1,6 +1,6 @@
 # 签名里的 host 可以和请求 host 不同
 
-请求默认发到 `https://api.fanfou.com`，签名也用这个地址。反向代理可以把请求指到别的 host，同时让签名仍使用 `api.fanfou.com`。OAuth 主机默认 `https://fanfou.com`，单独配置。没单独设置签名地址时，签名 host 等于请求 host。
+请求默认发到 `https://api.fanfou.com`（OAuth 发到 `https://fanfou.com`）以保证传输加密，但饭否服务端在后端按 `http://` 校验 OAuth 签名，因此默认签名基址分别为 `http://api.fanfou.com` 和 `http://fanfou.com`。反向代理或自定义环境可以通过 `WithSignatureBaseURL` 和 `WithOAuthSignatureBaseURL` 单独指定签名基址；传空字符串时跟随请求地址。
 
 ## Considered Options
 

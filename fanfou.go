@@ -13,9 +13,11 @@ import (
 )
 
 const (
-	defaultAPIBase   = "https://api.fanfou.com"
-	defaultOAuthBase = "https://fanfou.com"
-	mobileAuthBase   = "https://m.fanfou.com"
+	defaultAPIBase            = "https://api.fanfou.com"
+	defaultAPISignatureBase   = "http://api.fanfou.com"
+	defaultOAuthBase          = "https://fanfou.com"
+	defaultOAuthSignatureBase = "http://fanfou.com"
+	mobileAuthBase            = "https://m.fanfou.com"
 )
 
 // Credentials is a consumer key pair, a request token, or an access token.
@@ -52,14 +54,15 @@ type clientConfig struct {
 	httpClient    *http.Client
 }
 
-// WithBaseURL sets the API origin. The signature uses this origin too,
-// unless WithSignatureBaseURL says otherwise.
+// WithBaseURL sets the API origin. The OAuth signature base URL defaults to
+// http://api.fanfou.com unless overridden with WithSignatureBaseURL.
 func WithBaseURL(baseURL string) ClientOption {
 	return func(c *clientConfig) { c.baseURL = strings.TrimRight(baseURL, "/") }
 }
 
 // WithSignatureBaseURL signs requests as if they were sent to baseURL.
-// The request itself still goes to the URL from WithBaseURL.
+// The default is http://api.fanfou.com to match Fanfou's server-side verification
+// even when requests travel over HTTPS. Pass "" to sign with the request URL.
 func WithSignatureBaseURL(baseURL string) ClientOption {
 	return func(c *clientConfig) { c.signatureBase = strings.TrimRight(baseURL, "/") }
 }
@@ -71,7 +74,10 @@ func WithHTTPClient(hc *http.Client) ClientOption {
 
 // New returns a client that signs as consumer with access.
 func New(consumer, access Credentials, opts ...ClientOption) *Client {
-	cfg := &clientConfig{baseURL: defaultAPIBase}
+	cfg := &clientConfig{
+		baseURL:       defaultAPIBase,
+		signatureBase: defaultAPISignatureBase,
+	}
 	for _, opt := range opts {
 		opt(cfg)
 	}
@@ -85,18 +91,12 @@ func New(consumer, access Credentials, opts ...ClientOption) *Client {
 			base = hc.Transport
 		}
 	}
-	var signatureBase *url.URL
-	if cfg.signatureBase != "" {
-		if u, err := url.Parse(cfg.signatureBase); err == nil && u.Host != "" {
-			signatureBase = u
-		}
-	}
 	hc.Transport = &oauthTransport{
 		consumerKey:    consumer.Key,
 		consumerSecret: consumer.Secret,
 		tokenKey:       access.Key,
 		tokenSecret:    access.Secret,
-		signatureBase:  signatureBase,
+		signatureBase:  parseSignatureBase(cfg.signatureBase),
 		base:           base,
 	}
 
